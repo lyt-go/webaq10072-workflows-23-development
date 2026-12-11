@@ -48,6 +48,18 @@
           <td class="row-actions">
             <button v-for="action in meta.actions" :key="action" class="link" type="button"
               :data-testid="`action-${row.id}-${action}`" @click="runAction(action, row)">{{ action }}</button>
+            <template v-if="meta.key === 'batch'">
+              <button class="link evidence-link" type="button"
+                :data-testid="`evidence-button-${row.id}`" @click="openEvidence(row)">验收依据</button>
+              <button v-if="row['更正编号']" class="link correction-link" type="button"
+                :data-testid="`correction-open-${row.id}`"
+                @click="openCorrectionDetail(String(row['更正编号']))">更正申请</button>
+            </template>
+            <template v-else-if="meta.key === 'comment'">
+              <button class="link correction-link" type="button"
+                :data-testid="`start-correction-${row.id}`"
+                @click="openCreateCorrection(row)">发起更正</button>
+            </template>
           </td>
         </tr>
         <tr v-if="!rows.length">
@@ -73,9 +85,23 @@
       </form>
     </div>
 
+    <EvidenceDialog :open="!!evidenceRow" :batch-row="evidenceRow" @close="evidenceRow = null" />
+    <CorrectionCreateModal
+      :open="showCorrectionCreate"
+      :original-id="createOriginalId"
+      @close="showCorrectionCreate = false; createOriginalId = null"
+      @created="onCorrectionCreated"
+    />
+    <CorrectionDetailModal
+      :open="showCorrectionDetail"
+      :case-id="detailCaseId"
+      @close="showCorrectionDetail = false; detailCaseId = null"
+      @changed="reload"
+    />
+
     <footer class="page-foot">
       <span>共 {{ total }} 条{{ meta.name }}记录</span>
-      <span v-if="errorMessage" class="error-text">{{ errorMessage }}</span>
+      <span v-if="errorMessage" class="error-text" role="alert" data-testid="page-error">{{ errorMessage }}</span>
     </footer>
   </section>
 </template>
@@ -84,6 +110,10 @@
 import { computed, onMounted, ref } from 'vue'
 import { createEntry, downloadEntries, listEntries, moduleMeta, runAction as applyAction, batchRunAction, resetModule } from '@/api/local-service'
 import type { EntryRow } from '@/data/types'
+import EvidenceDialog from '@/components/EvidenceDialog.vue'
+import CorrectionCreateModal from '@/components/CorrectionCreateModal.vue'
+import CorrectionDetailModal from '@/components/CorrectionDetailModal.vue'
+import type { ProofCorrection } from '@/correction/ledger'
 
 const props = defineProps<{ moduleKey: string }>()
 const meta = moduleMeta(props.moduleKey)
@@ -95,6 +125,38 @@ const filterFields = meta.fields.slice(0, 3)
 const showCreate = ref(false)
 const creating = ref(false)
 const createValues = ref<Record<string, string>>({})
+
+// 纸本校样更正 / 验收依据（仅注释审查与批量审核模块使用）
+const evidenceRow = ref<EntryRow | null>(null)
+const showCorrectionCreate = ref(false)
+const createOriginalId = ref<number | null>(null)
+const showCorrectionDetail = ref(false)
+const detailCaseId = ref<string | null>(null)
+
+function openEvidence(row: EntryRow) {
+  errorMessage.value = ''
+  evidenceRow.value = row
+}
+
+function openCreateCorrection(row: EntryRow) {
+  errorMessage.value = ''
+  createOriginalId.value = Number(row.id)
+  showCorrectionCreate.value = true
+}
+
+function openCorrectionDetail(caseId: string) {
+  errorMessage.value = ''
+  detailCaseId.value = caseId
+  showCorrectionDetail.value = true
+}
+
+function onCorrectionCreated(correction: ProofCorrection) {
+  showCorrectionCreate.value = false
+  createOriginalId.value = null
+  detailCaseId.value = correction.id
+  showCorrectionDetail.value = true
+  void reload()
+}
 
 const stats = computed(() => [
   { label: meta.metrics[0], value: total.value },

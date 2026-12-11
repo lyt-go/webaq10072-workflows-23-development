@@ -2,6 +2,7 @@ import { MODULE_BY_KEY } from '@/data/modules'
 import { allRows, listRows, resetRows, saveRows } from '@/data/local-store'
 import type { ActionResult, EntryRow, ModuleMeta, OverviewResult, PageResult } from '@/data/types'
 import { domainFor } from '@/domain'
+import { confirmCorrectionBatch, resetCorrectionLedger } from '@/correction/ledger'
 import { calculateModuleSecurityScores, analyzeSecurityTrends, detectThreatCategories, generateSecurityReport, type ModuleSecurityScore, type SecurityTrend, type ThreatCategoryBreakdown } from '@/domain/analysis'
 
 const NEGATIVE_ACTIONS = ['撤回', '撤销', '作废', '拒绝', '驳回', '停用', '忽略', '下线', '回滚']
@@ -41,6 +42,11 @@ export function runAction(key: string, id: number, action: string): ActionResult
   const rows = listRows(key)
   const index = rows.findIndex((row) => Number(row.id) === id)
   if (index < 0) return { ok: false, message: `没有找到编号为 ${id} 的${meta.entity}` }
+  // 纸本校样更正验收：命中更正申请批次时，由更正台账执行交接闸门与现行效力切换。
+  if (key === 'batch' && action === '批量审核') {
+    const correctionResult = confirmCorrectionBatch(Number(rows[index].id))
+    if (correctionResult) return correctionResult
+  }
   const hold = meta.hold
   if (hold && action === hold.action) {
     const link = rows[index][hold.match_field]
@@ -52,7 +58,12 @@ export function runAction(key: string, id: number, action: string): ActionResult
   return { ok: true, message: `${meta.entity}已${action}，当前状态「${target}」` }
 }
 
-export function resetModule(key: string): PageResult { resetRows(key); return listEntries(key) }
+export function resetModule(key: string): PageResult {
+  resetRows(key)
+  // 纸本校样更正流程建立在注释审查/批量审核记录之上，重置这两个模块时一并清空更正台账。
+  if (key === 'batch' || key === 'comment') resetCorrectionLedger()
+  return listEntries(key)
+}
 
 function csvCell(value: unknown): string { let text = value === null || value === undefined ? '' : String(value); if (/^[=+@-]/.test(text)) text = `'${text}`; return `"${text.replace(/"/g, '""')}"` }
 
@@ -146,7 +157,7 @@ export function batchConfirmAll(): { results: { key: string; name: string; confi
   return { results }
 }
 
-export function batchResetAll(): void { for (const meta of MODULE_BY_KEY.values()) resetRows(meta.key) }
+export function batchResetAll(): void { for (const meta of MODULE_BY_KEY.values()) resetRows(meta.key); resetCorrectionLedger() }
 
 export function downloadCrossModuleCsv(): void {
   const data = allRows(); const header = ['模块', 'ID', '状态', '安全判定', '异常']
